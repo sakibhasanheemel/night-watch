@@ -10,6 +10,7 @@ from typing import Any
 
 from app.evaluator import CompiledRule, CompiledRuleset
 from app.features import ALL_KNOWN_KEYWORDS
+from app.parser import DeterministicParseError, parse_rule_deterministic
 
 VALID_OPS: frozenset[str] = frozenset(
     {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
@@ -436,11 +437,13 @@ class RuleCompiler:
         model: str | None = None,
         max_concurrency: int = 8,
         budget_seconds: float = 6.0,
+        use_deterministic: bool = True,
     ) -> None:
         self._api_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         self._model = model or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._budget_seconds = budget_seconds
+        self._use_deterministic = use_deterministic
         self._cache: dict[str, dict[str, Any]] = {}
         self._inflight: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._client: Any = None
@@ -501,6 +504,15 @@ class RuleCompiler:
         raise CompilationError(f"Gemini call failed: {last_exc}")
 
     async def _compile_single_text(self, rule_text: str) -> dict[str, Any]:
+        if self._use_deterministic:
+            try:
+                parsed_det = parse_rule_deterministic(rule_text)
+                return validate_compiled_output(parsed_det, rule_text)
+            except (DeterministicParseError, ValueError):
+                if not self._api_key:
+                    raise CompilationError(
+                        f"Deterministic parser could not parse rule and GEMINI_API_KEY is not set"
+                    )
         prompt = f"Translate this rule into JSON:\n{rule_text}"
         first_raw = await self._call_gemini(prompt)
         try:

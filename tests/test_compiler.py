@@ -96,7 +96,7 @@ async def test_compiler_retries_once_on_validation_error_and_caches() -> None:
 
     class FlakyCompiler(RuleCompiler):
         def __init__(self) -> None:
-            super().__init__(api_key="test")
+            super().__init__(api_key="test", use_deterministic=False)
 
         async def _call_gemini(self, prompt: str) -> str:
             calls.append(prompt)
