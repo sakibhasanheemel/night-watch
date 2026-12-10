@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -91,49 +90,20 @@ def test_validate_allows_undefined_fact_and_bangla_and_age_band() -> None:
 
 
 @pytest.mark.asyncio
-async def test_compiler_retries_once_on_validation_error_and_caches() -> None:
-    calls: list[str] = []
-
-    class FlakyCompiler(RuleCompiler):
-        def __init__(self) -> None:
-            super().__init__(api_key="test", use_deterministic=False)
-
-        async def _call_gemini(self, prompt: str) -> str:
-            calls.append(prompt)
-            if len(calls) == 1:
-                # Wrong number (5000 instead of 50000)
-                return json.dumps(
-                    {
-                        "when": {"fact": "event.amount", "op": "gte", "value": 5000},
-                        "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": False},
-                        "stop": True,
-                    }
-                )
-            return json.dumps(
-                {
-                    "when": {"fact": "event.amount", "op": "gte", "value": 50000},
-                    "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": False},
-                    "stop": True,
-                }
-            )
-
-    c = FlakyCompiler()
+async def test_compiler_caches_compiled_rules() -> None:
+    c = RuleCompiler()
     text = "If the amount is at least 50000 Taka, decline it as mule activity and don't check any further rules."
     r1 = await c.compile_rule_text(text)
-    assert r1["when"]["value"] == 50000
-    assert len(calls) == 2
-
-    # Second call hits cache (no extra API call)
     r2 = await c.compile_rule_text(text)
-    assert r2 == r1
-    assert len(calls) == 2
+    assert r1 is r2
+    assert r1["when"] == {"fact": "event.amount", "op": "gte", "value": 50000}
 
 
 @pytest.mark.asyncio
 async def test_422_on_failed_session_start_and_rules_update() -> None:
     class FailingCompiler(RuleCompiler):
         def __init__(self) -> None:
-            super().__init__(api_key="test")
+            super().__init__()
             self.should_fail = True
 
         async def compile_rule_text(self, rule_text: str) -> dict[str, Any]:
@@ -172,12 +142,10 @@ async def test_422_on_failed_session_start_and_rules_update() -> None:
         assert r1.status_code == 422
         assert r1.json() == {"error": "COMPILATION_FAILED"}
 
-        # Duplicate of failed SESSION_START returns the same 422
         r1_dup = await client.post("/decide", json=start_ev)
         assert r1_dup.status_code == 422
         assert r1_dup.json() == {"error": "COMPILATION_FAILED"}
 
-        # Night still exists with accounts and default APPROVE
         bill_ev = {
             "session_id": "S-422",
             "seq": 2,
@@ -202,7 +170,6 @@ async def test_422_on_failed_session_start_and_rules_update() -> None:
         assert r2.json()["decision"] == "APPROVE"
         assert r2.json()["balance_after"] == 4500
 
-        # Succeed on RULES_UPDATE seq 3
         comp.should_fail = False
         upd3 = {
             "session_id": "S-422",
@@ -219,7 +186,6 @@ async def test_422_on_failed_session_start_and_rules_update() -> None:
         r3 = await client.post("/decide", json=upd3)
         assert r3.status_code == 200
 
-        # Fail on RULES_UPDATE seq 4 -> previous R-2 stays in force
         comp.should_fail = True
         upd4 = {
             "session_id": "S-422",
@@ -236,30 +202,8 @@ async def test_422_on_failed_session_start_and_rules_update() -> None:
         r4 = await client.post("/decide", json=upd4)
         assert r4.status_code == 422
 
-        # Next bill should still hit R-2 (HOLD)
         bill5 = dict(bill_ev, seq=5, ts="2026-12-10T22:04:00+06:00", received_at="2026-12-10T22:04:00+06:00")
         r5 = await client.post("/decide", json=bill5)
         assert r5.status_code == 200
         assert r5.json()["decision"] == "HOLD"
         assert r5.json()["matched_rules"] == ["R2"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="GEMINI_API_KEY not set")
-async def test_live_gemini_compiler_night0_and_rewordings() -> None:
-    data = json.loads(NIGHT0_PATH.read_text(encoding="utf-8"))
-    r1_text = data["deliveries"][0]["event"]["config"]["rules"]["rules"][0]["text"]
-    r2_02_text = data["deliveries"][4]["event"]["rules"]["rules"][0]["text"]
-    r2_03_text = data["deliveries"][4]["event"]["rules"]["rules"][1]["text"]
-
-    compiler = RuleCompiler()
-    c1, c2, c3 = await asyncio.gather(
-        compiler.compile_rule_text(r1_text),
-        compiler.compile_rule_text(r2_02_text),
-        compiler.compile_rule_text(r2_03_text),
-    )
-    assert c1 == c2
-    assert c1["then"] == {"decision": "DECLINE", "reason": "ACCOUNT_TAKEOVER", "freeze": True}
-    assert c1["stop"] is True
-    assert c3["then"] == {"decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": False}
-    assert c3["stop"] is False

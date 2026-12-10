@@ -126,7 +126,7 @@ def test_deterministic_parser_edge_cases() -> None:
 async def test_night0_full_replay_zero_api_key() -> None:
     """End-to-end Night 0 replay using ONLY the deterministic parser (api_key='')."""
     data = json.loads(NIGHT0_PATH.read_text(encoding="utf-8"))
-    app = create_app(compiler=RuleCompiler(api_key=""))
+    app = create_app(compiler=RuleCompiler())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         for delivery in data["deliveries"]:

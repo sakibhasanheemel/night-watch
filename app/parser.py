@@ -647,12 +647,53 @@ def _resolve_fact_keyword(clause_low: str) -> tuple[str, int | None]:
     if re.search(r"reset method", clause_low):
         return "event.method", None
 
-    # Undefined concept fallback (e.g. "risk score")
-    m_undef = re.search(r"risk score", clause_low)
-    if m_undef:
-        return "undefined.risk_score", None
+    if re.search(r"\baccount id\b|customer['’]?s? own account", clause_low):
+        return "event.account_id", None
+    if re.search(r"\bcustomer id\b", clause_low):
+        return "event.customer.id", None
+    if re.search(r"home city|home district|home geo|usual city", clause_low):
+        return "event.customer.home_geo", None
+    if re.search(r"\bgeo\b|where this event was made|city or district|location", clause_low):
+        return "event.geo", None
+    if re.search(r"payee['’]?s?\s+account", clause_low):
+        return "event.counterparty.account_id", None
+    if re.search(r"date.*first paid|first seen", clause_low):
+        return "event.counterparty.first_seen", None
+    if re.search(r"\bagent\b", clause_low):
+        return "event.agent_id", None
+    if re.search(r"\bcard id\b|card used", clause_low):
+        return "event.card_id", None
+    if re.search(r"old device|device before the change", clause_low):
+        return "event.old_device_id", None
+    if re.search(r"device after the change", clause_low):
+        return "event.new_device_id", None
+    if re.search(r"\bdevice\b", clause_low):
+        return "event.device_id", None
+    if re.search(r"salary source|who paid the salary", clause_low):
+        return "event.source", None
+    if re.search(r"login worked|login succeeded", clause_low):
+        return "event.success", None
+    if re.search(r"saved payee['’]?s?\s+bank|beneficiary['’]?s?\s+bank", clause_low):
+        return "event.beneficiary.bank", None
+    if re.search(r"saved payee['’]?s?\s+name|beneficiary['’]?s?\s+name", clause_low):
+        return "event.beneficiary.name", None
+    if re.search(r"saved as a payee|beneficiary['’]?s?\s+account", clause_low):
+        return "event.beneficiary.account_id", None
+    if re.search(r"\bevent type\b", clause_low):
+        return "event.type", None
+    if re.search(r"\bverdict\b", clause_low):
+        return "event.verdict", None
 
-    raise DeterministicParseError(f"Unrecognized fact phrase: {clause_low!r}")
+    # Generic undefined concept fallback (Rule Language §1.2 & §1.6 item 5):
+    # Any concept not in the keyword table maps to undefined.<slug> so it evaluates as missing.
+    subj = re.split(
+        r"\b(?:is|equals|contains|at least|no more than|more than|less than)\b",
+        clause_low,
+        maxsplit=1,
+    )[0].strip()
+    subj = re.sub(r"^(?:the\s+)?(?:customer|account|merchant|payee)['’]?s?\s+", "", subj)
+    slug = re.sub(r"[^a-z0-9]+", "_", subj).strip("_")[:48] or "concept"
+    return f"undefined.{slug}", None
 
 
 def _parse_leaf(clause: str) -> dict[str, Any]:

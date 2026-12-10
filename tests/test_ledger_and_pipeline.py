@@ -15,7 +15,7 @@ DHAKA = timezone(timedelta(hours=6))
 
 class LedgerTestCompiler(RuleCompiler):
     def __init__(self) -> None:
-        super().__init__(api_key="stub")
+        super().__init__()
 
     async def compile_rule_text(self, rule_text: str) -> dict[str, Any]:
         if rule_text == "HOLD_ALL":
